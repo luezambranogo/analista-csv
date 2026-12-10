@@ -335,6 +335,47 @@ def botones_ejemplo(titulo, ejemplos, caja):
 
 SALIDAS_CARGA = []          # se llena en pestanas(): componentes que cambian al cargar datos
 
+def correr_modelado(datos, objetivo, predictores, col_diag):
+    """Entrena Regresión Lineal y Random Forest sobre el CSV activo y genera métricas + gráfico diagnóstico."""
+    if not datos:
+        return "Suba un archivo o use un ejemplo en **Cargar** primero.", None, None
+    if not objetivo or not predictores:
+        return "Seleccione una **variable objetivo** y al menos una **variable predictora**.", None, None
+
+    res, error = reglas.entrenar_modelos_regresion(
+        datos["tabla"], datos["tipos"], objetivo, predictores, col_diag
+    )
+    if error:
+        return f"⚠️ {error}", None, None
+
+    filas_metricas = [[m["Modelo"], m["RMSE"], m["MAE"], m["R²"]] for m in res["metricas"]]
+    mejor = min(res["metricas"], key=lambda m: m["RMSE"])["Modelo"]
+    resumen = (
+        f"### ✅ Resultados de validación (80% entrenamiento: {res['n_train']:,} filas · "
+        f"20% prueba: {res['n_test']:,} filas)\n"
+        f"- **Mejor modelo (menor RMSE):** {mejor}\n"
+        f"- **Variables evaluadas:** {', '.join(res['importancias'].keys())}"
+    )
+    ruta_img = dibujo.grafico_modelado(res, objetivo)
+    return resumen, filas_metricas, ruta_img
+
+def actualizar_opciones_modelado(datos):
+    """Llena los selectores de la pestaña Modelado cada vez que cambian los datos cargados."""
+    if not datos:
+        vacio = gr.update(choices=[], value=None)
+        return contexto_actual(None), vacio, gr.update(choices=[], value=[]), vacio
+    cols = list(datos["tabla"].columns)
+    nums = [c for c, t in datos["tipos"].items() if t == "numérica"]
+    cats = [c for c, t in datos["tipos"].items() if t != "numérica"]
+    obj_def = nums[0] if nums else (cols[0] if cols else None)
+    pred_def = [c for c in cols if c != obj_def][:6]
+    diag_def = cats[0] if cats else (nums[1] if len(nums) > 1 else "(ninguna)")
+    return (
+        contexto_actual(datos),
+        gr.update(choices=nums, value=obj_def),
+        gr.update(choices=cols, value=pred_def),
+        gr.update(choices=["(ninguna)"] + cols, value=diag_def),
+    )
 
 def pestanas(datos):
     """Crea las cuatro pestañas y las conecta con la memoria de la sesión (datos)."""
@@ -399,6 +440,24 @@ def pestanas(datos):
                 imagen_exp = gr.Image(show_label=False, height=440)
                 with gr.Accordion("Código de Python de este gráfico", open=True):
                     codigo_exp = gr.Code(language="python")
+    # 🤖 Modelado
+    with gr.Tab("🤖 Modelado"):
+        contexto_modelado = gr.Markdown(contexto_actual(None))
+        gr.Markdown("Entrene y compare **Regresión Lineal** frente a **Random Forest** (80% entrenamiento / 20% prueba) "
+                    "y diagnostique en qué segmento falla más el modelo. **No usa IA ni gasta cuota.**")
+        with gr.Row():
+            mod_objetivo = gr.Dropdown(label="Variable objetivo (numérica a predecir)", choices=[])
+            mod_diag = gr.Dropdown(label="Analizar error (MAE) por columna", choices=[])
+        mod_predictores = gr.CheckboxGroup(label="Variables predictoras (features)", choices=[])
+        mod_btn = gr.Button("Entrenar y comparar modelos", variant="primary")
+        mod_resumen = gr.Markdown()
+        mod_tabla = gr.Dataframe(
+            label="Comparación de métricas en prueba (RMSE, MAE, R²)",
+            headers=["Modelo", "RMSE", "MAE", "R²"],
+            interactive=False,
+        )
+        mod_grafico = gr.Image(label="Importancia de variables y diagnóstico de errores", type="filepath", height=420)
+
 
     # 💬 Preguntar
     with gr.Tab("💬 Preguntar"):
@@ -425,4 +484,17 @@ def pestanas(datos):
 
     enviar.click(conversar, inputs=[mensaje, datos], outputs=[chat, mensaje, datos, contador])
     mensaje.submit(conversar, inputs=[mensaje, datos], outputs=[chat, mensaje, datos, contador])
+
+    datos.change(
+        actualizar_opciones_modelado,
+        inputs=[datos],
+        outputs=[contexto_modelado, mod_objetivo, mod_predictores, mod_diag],
+    )
+
+    mod_btn.click(
+        correr_modelado,
+        inputs=[datos, mod_objetivo, mod_predictores, mod_diag],
+        outputs=[mod_resumen, mod_tabla, mod_grafico],
+    )
+
     return ejemplo

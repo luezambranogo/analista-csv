@@ -18,6 +18,7 @@ INICIO = """## ¿Qué hace esta app?
 | 📁 **Cargar** | Se sube un CSV (o se usa un ejemplo) y la app muestra su perfil, las primeras filas y 6 revisiones de calidad. | No |
 | 📊 **Analizar** | Gemini propone de 3 a 5 gráficos para una pregunta; la app los hace, calcula las cifras y entrega el código. Después Gemini interpreta las cifras y la app verifica sus números. | Sí, 2 consultas por análisis |
 | 📈 **Explorar** | Gráficos a mano, con su código de Python para repetirlos en Colab. | No |
+| 🤖 **Modelado** | Entrena Regresión Lineal y Random Forest, compara RMSE, MAE y R², y diagnostica errores por categoría. | No |
 | 💬 **Preguntar** | Conversa con el analista sobre los datos: hasta 10 preguntas por archivo. | Sí |
 
 **Regla de la app:** Gemini propone e interpreta; pandas calcula y las reglas fijas comprueban.

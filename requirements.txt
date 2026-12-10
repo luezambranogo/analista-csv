@@ -4,3 +4,4 @@ google-genai==3.6.1
 pydantic==2.14.4
 matplotlib==3.11.2
 pandas==3.1.1
+scikit-learn==1.6.1 # scikit-learn no se encontraba dentro de las librerias iniciales

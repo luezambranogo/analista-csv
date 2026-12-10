@@ -6,6 +6,7 @@ Cada función devuelve dos cosas:
 - el código de Python que hace el mismo gráfico, para copiarlo en Colab con
   df = pd.read_csv("archivo.csv") y repetir el análisis sin la app.
 """
+import os
 import tempfile
 
 import matplotlib
@@ -138,6 +139,49 @@ def dispersion(tabla, x, y, grupo=None):
     codigo += f'plt.xlabel("{x}")\nplt.ylabel("{y}")\nplt.title("{y} según {x}")\nplt.show()'
     return _guardar(fig), codigo
 
+def grafico_modelado(resultado, objetivo):
+    """Genera un panel doble: importancia de variables y diagnóstico de error (real vs predicho o error por franja)."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.2), dpi=130)
+
+    # Panel 1: Importancia de variables (Random Forest)
+    imp = resultado["importancias"]
+    nombres = list(imp.keys())[::-1]
+    valores = [imp[k] for k in nombres]
+    ax1.barh(nombres, valores, color=COLORES[0])
+    ax1.set_title("Importancia de variables (Random Forest)", fontsize=10, fontweight="bold")
+    ax1.set_xlabel("Importancia relativa")
+    ax1.grid(axis="x", alpha=0.25)
+
+    # Panel 2: Error promedio por franja/categoría o Real vs. Predicho
+    err_grp = resultado["error_grupo"]
+    if err_grp is not None and not err_grp.empty:
+        etiquetas = [str(x)[:18] for x in err_grp.index][::-1]
+        vals_err = list(err_grp.values)[::-1]
+        ax2.barh(etiquetas, vals_err, color=COLORES[1])
+        ax2.set_title(f"Error absoluto promedio (MAE) por {resultado['col_diagnostico']}", fontsize=10, fontweight="bold")
+        ax2.set_xlabel(f"MAE ({objetivo})")
+        ax2.grid(axis="x", alpha=0.25)
+    else:
+        y_real = resultado["y_real"]
+        y_pred = resultado["y_pred_rf"]
+        ax2.scatter(y_real, y_pred, alpha=0.35, s=14, color=COLORES[1])
+        lim_min = min(y_real.min(), y_pred.min())
+        lim_max = max(y_real.max(), y_pred.max())
+        ax2.plot([lim_min, lim_max], [lim_min, lim_max], "--", color="#444444", linewidth=1.2)
+        ax2.set_title(f"Real vs. Predicho — Random Forest ({objetivo})", fontsize=10, fontweight="bold")
+        ax2.set_xlabel("Valor real")
+        ax2.set_ylabel("Predicción RF")
+        ax2.grid(alpha=0.25)
+
+    for ax in (ax1, ax2):
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+    plt.tight_layout()
+    ruta = os.path.join(tempfile.mkdtemp(), "diagnostico_modelo.png")
+    fig.savefig(ruta, bbox_inches="tight")
+    plt.close(fig)
+    return ruta
 
 def linea(tabla, x, y, grupo=None):
     regla, unidad = frecuencia(tabla[x])

@@ -19,6 +19,12 @@ import pandas as pd
 
 from datos_ejemplo import NOMBRES_GRAFICO, TIPOS_GRAFICO
 
+import numpy as np #importaciones para las nuevas funcionalidades
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import root_mean_squared_error, mean_absolute_error, r2_score
+
 MAX_MB = 10                 # tamaño máximo del archivo
 MAX_FILAS = 100_000         # filas que se analizan como máximo
 MAX_GRAFICOS = 5
@@ -397,3 +403,100 @@ def verificar_cifras(texto, numeros):
         ok = any(abs(v - r) <= max(0.02 * abs(r), 0.01) for v in valores for r in referencia)
         (verificadas if ok else dudosas).append(token.strip(".,"))
     return verificadas, dudosas
+
+# ---------- Modelado predictivo y diagnóstico de errores ----------
+
+def entrenar_modelos_regresion(tabla, tipos, objetivo, predictores, col_diagnostico=None):
+    """Entrena Regresión Lineal y Random Forest, calcula métricas, importancia y error por grupo."""
+    cols = [objetivo] + [c for c in predictores if c != objetivo]
+    if col_diagnostico and col_diagnostico != "(ninguna)" and col_diagnostico not in cols:
+        cols.append(col_diagnostico)
+
+    df = tabla[cols].dropna().copy()
+    if len(df) < 20:
+        return None, "Se necesitan al menos 20 filas sin valores vacíos para entrenar los modelos."
+
+    # Muestreo de seguridad para mantener velocidad y baja RAM en Render
+    if len(df) > 15000:
+        df = df.sample(15000, random_state=42)
+
+    X_raw = df[[c for c in predictores if c != objetivo]].copy()
+    y = pd.to_numeric(df[objetivo], errors="coerce")
+    valido = y.notna()
+    X_raw, y, df = X_raw[valido], y[valido], df[valido]
+
+    # Codificar variables categóricas con One-Hot (controlando cardinalidad)
+    cat_cols = [c for c in X_raw.columns if tipos.get(c) != "numérica"]
+    for c in cat_cols:
+        top = X_raw[c].value_counts().nlargest(15).index
+        X_raw[c] = np.where(X_raw[c].isin(top), X_raw[c].astype(str), "Otros")
+    X = pd.get_dummies(X_raw, drop_first=True, dtype=float)
+
+    if X.shape[1] == 0:
+        return None, "Seleccione al menos una variable predictora válida."
+
+    idx_train, idx_test = train_test_split(df.index, test_size=0.2, random_state=42)
+    X_train, X_test = X.loc[idx_train], X.loc[idx_test]
+    y_train, y_test = y.loc[idx_train], y.loc[idx_test]
+
+    # 1. Regresión Lineal
+    lr = LinearRegression()
+    lr.fit(X_train, y_train)
+    pred_lr = lr.predict(X_test)
+
+    # 2. Random Forest
+    rf = RandomForestRegressor(n_estimators=50, max_depth=10, random_state=42, n_jobs=-1)
+    rf.fit(X_train, y_train)
+    pred_rf = rf.predict(X_test)
+
+    metricas = [
+        {
+            "Modelo": "Regresión Lineal",
+            "RMSE": round(float(root_mean_squared_error(y_test, pred_lr)), 3),
+            "MAE": round(float(mean_absolute_error(y_test, pred_lr)), 3),
+            "R²": round(float(r2_score(y_test, pred_lr)), 3),
+        },
+        {
+            "Modelo": "Random Forest",
+            "RMSE": round(float(root_mean_squared_error(y_test, pred_rf)), 3),
+            "MAE": round(float(mean_absolute_error(y_test, pred_rf)), 3),
+            "R²": round(float(r2_score(y_test, pred_rf)), 3),
+        },
+    ]
+
+    # Importancia de variables (agrupada por variable original)
+    imp_raw = pd.Series(rf.feature_importances_, index=X.columns)
+    importancias = {}
+    for orig in [c for c in predictores if c != objetivo]:
+        relacionadas = [col for col in X.columns if col == orig or col.startswith(f"{orig}_")]
+        importancias[orig] = round(float(imp_raw[relacionadas].sum()), 4)
+    importancias = dict(sorted(importancias.items(), key=lambda x: x[1], reverse=True))
+
+    # Diagnóstico de error absoluto (Random Forest) en test
+    df_test = df.loc[idx_test].copy()
+    df_test["prediccion_rf"] = pred_rf
+    df_test["error_abs"] = np.abs(y_test - pred_rf)
+
+    error_grupo = None
+    if col_diagnostico and col_diagnostico != "(ninguna)" and col_diagnostico in df_test.columns:
+        serie_grp = df_test[col_diagnostico]
+        if tipos.get(col_diagnostico) == "numérica" and serie_grp.nunique() > 12:
+            serie_grp = pd.qcut(serie_grp, q=6, duplicates="drop").astype(str)
+        error_grupo = (
+            df_test.groupby(serie_grp, observed=False)["error_abs"]
+            .mean()
+            .round(3)
+            .sort_values(ascending=False)
+            .head(12)
+        )
+
+    return {
+        "n_train": len(X_train),
+        "n_test": len(X_test),
+        "metricas": metricas,
+        "importancias": importancias,
+        "y_real": y_test.to_numpy(),
+        "y_pred_rf": pred_rf,
+        "error_grupo": error_grupo,
+        "col_diagnostico": col_diagnostico,
+    }, None
